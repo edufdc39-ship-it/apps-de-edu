@@ -85,6 +85,7 @@ const Edu = native ? {
   canInstall: () => call('canInstall'),
   install: o => call('install', o),
   open: o => call('open', o),
+  probe: o => call('probe', o),
   addListener: (n, cb) => Capacitor.addListener('Edu', n, d => { if (d) cb(d); })
 } : {
   async getInstalled(){ return {}; },
@@ -93,6 +94,7 @@ const Edu = native ? {
   async canInstall(){ return {value:true}; },
   async install(){ return {started:true}; },
   async open(){ return {}; },
+  async probe(o){ return window.__probe ? window.__probe(o) : {status:0, location:''}; },
   addListener(n,cb){ progressCb = cb; }
 };
 let progressCb = () => {};
@@ -152,31 +154,90 @@ async function appConfig(repo, tag){
   return out;
 }
 
-async function fetchApps(){
-  const repos = await gh('/users/' + OWNER + '/repos?per_page=100&sort=pushed') || [];
-  const found = await Promise.all(repos.filter(r => !r.fork && !r.archived).map(async r => {
+/* La lista de proyectos sale de la API de GitHub (tiene límite por hora), así que se
+   guarda y se pide pocas veces. Las versiones se miran por la página pública de GitHub,
+   que no tiene ese límite. */
+let repoCache = load('ade_repos', {time: 0, names: []});
+let relCache = load('ade_rel', {});
+const REPO_TTL = 6 * 3600 * 1000;
+
+async function repoNames(force){
+  const fresh = Date.now() - repoCache.time < REPO_TTL;
+  if (repoCache.names.length && fresh && !force) return repoCache.names;
+  try {
+    const repos = await gh('/users/' + OWNER + '/repos?per_page=100&sort=pushed') || [];
+    repoCache = {time: Date.now(), names: repos.filter(r => !r.fork && !r.archived).map(r => r.name)};
+    save('ade_repos', repoCache);
+  } catch(e){
+    if (!repoCache.names.length){
+      const known = apps.map(a => a.repo);    // las que ya se mostraron antes
+      if (!known.length) throw e;              // sin nada guardado no hay lista que mostrar
+      return known;
+    }
+  }
+  return repoCache.names;
+}
+
+async function apkNameFor(repo, tag){
+  try {
+    const r = await fetchT(RAW + repo + '/HEAD/.github/workflows/build-apk.yml', {cache:'no-store'});
+    if (r.ok){ const m = (await r.text()).match(/files:\s*([^\s]+\.apk)/i); if (m) return m[1]; }
+  } catch(e){}
+  try {   // otro tipo de proyecto: preguntarle a la API (si no está limitada)
+    const rel = await gh('/repos/' + OWNER + '/' + repo + '/releases/tags/' + tag);
+    const a = rel && rel.assets && rel.assets.find(x => /\.apk$/i.test(x.name));
+    if (a) return a.name;
+  } catch(e){}
+  return null;
+}
+
+async function releaseOf(repo){
+  const base = 'https://github.com/' + OWNER + '/' + repo + '/releases';
+  const p = await Edu.probe({url: base + '/latest', follow: false});
+  const m = String(p.location || '').match(/\/releases\/tag\/([^\/?#]+)/);
+  if (!m) return null;                       // todavía no tiene versiones publicadas
+  const tag = decodeURIComponent(m[1]);
+  const c = relCache[repo];
+  if (c && c.tag === tag && c.apk) return c;
+  const apk = await apkNameFor(repo, tag);
+  if (!apk) return null;
+  const url = base + '/download/' + encodeURIComponent(tag) + '/' + apk;
+  let size = 0, date = null;
+  try {
+    const f = await Edu.probe({url, follow: true});
+    if (f.status !== 200) return null;
+    size = f.length > 0 ? f.length : 0;
+    date = f.lastModified ? new Date(f.lastModified).toISOString() : null;
+  } catch(e){}
+  const cfg = await appConfig(repo, tag);
+  const out = {tag, apk, url, size, date, id: cfg.id, name: cfg.name};
+  relCache[repo] = out;
+  return out;
+}
+
+async function fetchApps(force){
+  const names = await repoNames(force);
+  let offline = 0;
+  const found = await Promise.all(names.map(async name => {
     let rel;
-    try { rel = await gh('/repos/' + OWNER + '/' + r.name + '/releases/latest'); }
-    catch(e){ if (e instanceof RateLimit) throw e; return null; }
-    if (!rel || !rel.assets) return null;
-    const apk = rel.assets.find(a => /\.apk$/i.test(a.name));
-    if (!apk) return null;
-    const version = String(rel.tag_name || '').replace(/^v/i, '');
-    const cfg = await appConfig(r.name, rel.tag_name);
+    try { rel = await releaseOf(name); }
+    catch(e){ offline++; rel = relCache[name] || null; }
+    if (!rel) return null;
     return {
-      repo: r.name,
-      name: cfg.name || pretty(r.name),
-      pkg: cfg.id,
-      version,
-      date: rel.published_at,
-      url: apk.browser_download_url,
-      size: apk.size,
-      base: apk.name.replace(/\.apk$/i, ''),
-      icon: RAW + r.name + '/HEAD/assets/icon-only.png'
+      repo: name,
+      name: rel.name || pretty(name),
+      pkg: rel.id,
+      version: String(rel.tag).replace(/^v/i, ''),
+      date: rel.date,
+      url: rel.url,
+      size: rel.size,
+      base: rel.apk.replace(/\.apk$/i, ''),
+      icon: RAW + name + '/HEAD/assets/icon-only.png'
     };
   }));
+  if (offline && offline === names.length) throw new Error('offline');
   return found.filter(Boolean).sort((a, b) =>
-    (a.repo === SELF_REPO) - (b.repo === SELF_REPO) || new Date(b.date) - new Date(a.date));
+    (a.repo === SELF_REPO) - (b.repo === SELF_REPO) || new Date(b.date || 0) - new Date(a.date || 0));
 }
 
 async function refreshInstalled(){
@@ -185,16 +246,16 @@ async function refreshInstalled(){
   render();
 }
 
-async function refresh(){
+async function refresh(force){
   if (loading) return;
   loading = true; setSpin(true); $('#note').innerHTML = '';
   try {
-    apps = await fetchApps();
+    apps = await fetchApps(force === true);
     lastCheck = Date.now();
-    save('ade_apps', apps); save('ade_time', lastCheck); save('ade_http', httpCache); save('ade_cfg', cfgCache);
+    save('ade_apps', apps); save('ade_time', lastCheck); save('ade_http', httpCache); save('ade_cfg', cfgCache); save('ade_rel', relCache);
   } catch(e){
     const txt = e instanceof RateLimit
-      ? 'GitHub pide esperar un rato antes de volver a revisar. Te muestro lo último que vi.'
+      ? 'GitHub pide esperar un rato para buscar apps nuevas. Te muestro las que ya conozco.'
       : 'No pude conectarme a GitHub. ¿Tenés internet? Te muestro lo último que vi.';
     $('#note').innerHTML = '<div class="note">' + txt + '</div>';
   }
@@ -309,7 +370,7 @@ function render(){
     return '<div class="card">' +
       '<div class="top"><div class="ico" data-l="' + letter + '"><img src="' + esc(a.icon) + '" alt="" onerror="this.parentNode.textContent=this.parentNode.dataset.l"></div>' +
       '<div class="grow"><div class="name">' + esc(a.name) + (a.repo === SELF_REPO ? ' <small>(esta app)</small>' : '') + '</div>' +
-      '<div class="meta">' + [mb(a.size), 'publicada ' + ago(a.date)].filter(Boolean).join(' · ') + '</div></div></div>' +
+      '<div class="meta">' + [mb(a.size), a.date ? 'publicada ' + ago(a.date) : ''].filter(Boolean).join(' · ') + '</div></div></div>' +
       '<div class="vers"><div><span class="lbl">En tu celu</span>' + have + '</div><div><span class="lbl">Última</span><b>' + esc(a.version) + '</b></div></div>' +
       '<div class="row"><button class="btn gold" data-a="send" data-i="' + i + '"' + (b ? ' disabled' : '') + (b && b.what === 'send' ? busyId : '') + '>' + sendLbl + '</button>' +
       '<button class="btn more" data-a="other" data-i="' + i + '" aria-label="Enviar por otra app"' + (b ? ' disabled' : '') + '>⋯</button>' + instBtn + '</div>' +
@@ -328,7 +389,7 @@ $('#list').addEventListener('click', e => {
   else if (act === 'open') Edu.open({package: a.pkg}).catch(err => toast(msgOf(err)));
   else doInstall(a);
 });
-$('#refresh').addEventListener('click', refresh);
+$('#refresh').addEventListener('click', () => refresh(true));
 
 function setSpin(on){ $('#refresh').classList.toggle('spin', on); render(); }
 
@@ -344,7 +405,7 @@ addEventListener('touchmove', e => {
   const p = $('#pull'); p.style.height = Math.min(dy * .5, 48) + 'px';
   p.textContent = dy > 90 ? 'Soltá para actualizar' : 'Deslizá para actualizar';
 }, {passive:true});
-addEventListener('touchend', () => { $('#pull').style.height = '0'; if (y0 !== null && dy > 90) refresh(); y0 = null; dy = 0; });
+addEventListener('touchend', () => { $('#pull').style.height = '0'; if (y0 !== null && dy > 90) refresh(true); y0 = null; dy = 0; });
 
 render();
 refresh();

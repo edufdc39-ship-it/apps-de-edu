@@ -196,6 +196,55 @@ public class EduPlugin extends Plugin {
         }
     }
 
+    /**
+     * Consulta liviana (HEAD) a una dirección, sin pasar por la API de GitHub (que tiene límite).
+     * follow=false: devuelve a dónde redirige (para saber la última versión).
+     * follow=true: sigue las redirecciones y devuelve tamaño y fecha del archivo.
+     */
+    @PluginMethod
+    public void probe(PluginCall call) {
+        final String url = call.getString("url");
+        final boolean follow = call.getBoolean("follow", false);
+        if (url == null) {
+            call.reject("Falta url");
+            return;
+        }
+        new Thread(() -> {
+            HttpURLConnection con = null;
+            try {
+                String current = url;
+                int hops = 0;
+                while (true) {
+                    con = (HttpURLConnection) new URL(current).openConnection();
+                    con.setRequestMethod("HEAD");
+                    con.setInstanceFollowRedirects(false);
+                    con.setConnectTimeout(15000);
+                    con.setReadTimeout(15000);
+                    con.setRequestProperty("User-Agent", "AppsDeEdu");
+                    int code = con.getResponseCode();
+                    String loc = con.getHeaderField("Location");
+                    if (follow && code >= 300 && code < 400 && loc != null && hops < 6) {
+                        con.disconnect();
+                        current = new URL(new URL(current), loc).toString();
+                        hops++;
+                        continue;
+                    }
+                    JSObject r = new JSObject();
+                    r.put("status", code);
+                    r.put("location", loc == null ? "" : new URL(new URL(current), loc).toString());
+                    r.put("length", con.getContentLengthLong());
+                    r.put("lastModified", con.getHeaderField("Last-Modified"));
+                    call.resolve(r);
+                    return;
+                }
+            } catch (Exception e) {
+                call.reject("Sin conexión: " + e.getMessage());
+            } finally {
+                if (con != null) con.disconnect();
+            }
+        }).start();
+    }
+
     /** Abre una app instalada. */
     @PluginMethod
     public void open(PluginCall call) {
