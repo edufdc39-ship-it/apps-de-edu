@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Apps de Edu</title>
+<style>
+@font-face{font-family:Inter;font-weight:400;src:url(fonts/inter-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:600;src:url(fonts/inter-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:700;src:url(fonts/inter-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Space Grotesk";font-weight:700;src:url(fonts/space-grotesk-latin-700-normal.woff2) format("woff2")}
+:root{--bg:#141414;--s1:#1f1f1f;--s2:#2a2a2a;--line:#333;--ink:#f2f2f2;--mut:#a8a8a8;--gold:#e0b84f;--goldi:#2a1f00;--green:#6fcf8f;--red:#ff7a7a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;font-size:16px;line-height:1.4}
+body{min-height:100vh;padding:calc(env(safe-area-inset-top,0px) + 18px) 16px calc(env(safe-area-inset-bottom,0px) + 28px);overscroll-behavior-y:contain}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+h1{font-family:"Space Grotesk",sans-serif;font-size:28px;margin:0;letter-spacing:-.5px}
+.sub{color:var(--mut);font-size:14px;margin-top:2px}
+.grow{flex:1;min-width:0}
+.icon-btn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--s1);color:var(--ink);display:grid;place-items:center;font-size:20px}
+.icon-btn:active{background:var(--s2)}
+.spin{animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#pull{height:0;overflow:hidden;display:grid;place-items:center;color:var(--mut);font-size:14px;transition:height .15s}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+.top{display:flex;gap:12px;align-items:center}
+.ico{width:52px;height:52px;border-radius:14px;flex:none;background:var(--s2);display:grid;place-items:center;font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:22px;color:var(--gold);overflow:hidden}
+.ico img{width:100%;height:100%;object-fit:cover}
+.name{font-weight:700;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name small{font-weight:400;color:var(--mut);font-size:13px}
+.meta{color:var(--mut);font-size:13px}
+.vers{display:flex;gap:8px;margin:12px 0;font-size:14px}
+.vers div{flex:1;background:var(--s2);border-radius:10px;padding:8px 10px}
+.vers b{display:block;font-size:15px}
+.vers .lbl{color:var(--mut);font-size:12px}
+.ok{color:var(--green)}
+.new{color:var(--gold)}
+.row{display:flex;gap:10px}
+.btn{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--s2);color:var(--ink);font:600 16px Inter,sans-serif;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 10px}
+.btn:active{filter:brightness(1.15)}
+.btn.gold{background:var(--gold);border-color:var(--gold);color:#1a1400}
+.btn.goldo{border-color:var(--gold);color:var(--gold);background:var(--goldi)}
+.btn:disabled{opacity:.55}
+.btn.done{background:transparent;color:var(--mut)}
+.msg{color:var(--mut);text-align:center;padding:40px 16px;font-size:15px}
+.note{background:var(--goldi);border:1px solid #5a4500;color:#f0d68a;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);background:#f2f2f2;color:#141414;border-radius:12px;padding:12px 14px;font-size:15px;font-weight:600;transform:translateY(24px);opacity:0;visibility:hidden;transition:.2s;z-index:9}
+#toast.show{transform:none;opacity:1;visibility:visible}
+footer{color:#666;text-align:center;font-size:12px;margin-top:22px}
+</style>
+</head>
+<body>
+<div id="pull">Soltá para actualizar</div>
+<header>
+  <div class="grow">
+    <h1>Apps de Edu</h1>
+    <div class="sub" id="sub">Buscando apps…</div>
+  </div>
+  <button class="icon-btn" id="refresh" aria-label="Actualizar lista">⟳</button>
+</header>
+<div id="note"></div>
+<main id="list"><div class="msg">Buscando apps…</div></main>
+<footer>Apps de Edu v__VERSION__</footer>
+<div id="toast"></div>
+
+<script>
+const OWNER = 'edufdc39-ship-it';
+const SELF_REPO = 'apps-de-edu';
+const API = 'https://api.github.com';
+const RAW = 'https://raw.githubusercontent.com/' + OWNER + '/';
+
+/* ---------- Puente nativo (con un simulador para probar en la PC) ---------- */
+const native = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+const Edu = native ? Capacitor.registerPlugin('Edu') : {
+  async getInstalled(){ return {}; },
+  async download(o){ for (let p=0;p<=100;p+=20){ progressCb({key:o.key,pct:p}); await sleep(120); } return {path:'/sim/'+o.fileName}; },
+  async share(){ return {via:'sim'}; },
+  async canInstall(){ return {value:true}; },
+  async install(){ return {started:true}; },
+  addListener(n,cb){ progressCb = cb; }
+};
+let progressCb = () => {};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------- Guardado local (si falla, sigue sin guardar) ---------- */
+function load(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } }
+function save(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+let httpCache = load('ade_http', {});
+let cfgCache = load('ade_cfg', {});
+
+/* ---------- Estado ---------- */
+let apps = load('ade_apps', []);
+let installed = {};
+let lastCheck = load('ade_time', 0);
+let busy = {};          // repo -> {what:'send'|'install', pct}
+let pendingInstall = null;
+let loading = false;
+
+/* ---------- GitHub ---------- */
+class RateLimit extends Error {}
+async function gh(path){
+  const url = API + path;
+  const c = httpCache[url];
+  const h = {'Accept':'application/vnd.github+json'};
+  if (c && c.etag) h['If-None-Match'] = c.etag;
+  const r = await fetch(url, {headers:h, cache:'no-store'});
+  if (r.status === 304 && c) return c.data;
+  if (r.status === 404) return null;
+  if (r.status === 403 || r.status === 429) throw new RateLimit();
+  if (!r.ok) throw new Error('GitHub ' + r.status);
+  const data = await r.json();
+  httpCache[url] = {etag: r.headers.get('ETag'), data};
+  return data;
+}
+
+async function appConfig(repo, tag){
+  const c = cfgCache[repo];
+  if (c && c.tag === tag) return c;
+  let id = null, name = null;
+  try {
+    const r = await fetch(RAW + repo + '/HEAD/capacitor.config.json', {cache:'no-store'});
+    if (r.ok){ const j = await r.json(); id = j.appId || null; name = j.appName || null; }
+  } catch(e){}
+  if (!id){
+    try {
+      const r = await fetch(RAW + repo + '/HEAD/android/app/build.gradle', {cache:'no-store'});
+      if (r.ok){ const m = (await r.text()).match(/applicationId\s+["']([\w.]+)["']/); if (m) id = m[1]; }
+    } catch(e){}
+  }
+  const out = {tag, id, name};
+  cfgCache[repo] = out;
+  return out;
+}
+
+async function fetchApps(){
+  const repos = await gh('/users/' + OWNER + '/repos?per_page=100&sort=pushed') || [];
+  const found = await Promise.all(repos.filter(r => !r.fork && !r.archived).map(async r => {
+    let rel;
+    try { rel = await gh('/repos/' + OWNER + '/' + r.name + '/releases/latest'); }
+    catch(e){ if (e instanceof RateLimit) throw e; return null; }
+    if (!rel || !rel.assets) return null;
+    const apk = rel.assets.find(a => /\.apk$/i.test(a.name));
+    if (!apk) return null;
+    const version = String(rel.tag_name || '').replace(/^v/i, '');
+    const cfg = await appConfig(r.name, rel.tag_name);
+    return {
+      repo: r.name,
+      name: cfg.name || pretty(r.name),
+      pkg: cfg.id,
+      version,
+      date: rel.published_at,
+      url: apk.browser_download_url,
+      size: apk.size,
+      base: apk.name.replace(/\.apk$/i, ''),
+      icon: RAW + r.name + '/HEAD/assets/icon-only.png'
+    };
+  }));
+  return found.filter(Boolean).sort((a, b) =>
+    (a.repo === SELF_REPO) - (b.repo === SELF_REPO) || new Date(b.date) - new Date(a.date));
+}
+
+async function refreshInstalled(){
+  const pkgs = apps.map(a => a.pkg).filter(Boolean);
+  try { installed = pkgs.length ? await Edu.getInstalled({packages: pkgs}) : {}; } catch(e){ installed = {}; }
+  render();
+}
+
+async function refresh(){
+  if (loading) return;
+  loading = true; setSpin(true); $('#note').innerHTML = '';
+  try {
+    apps = await fetchApps();
+    lastCheck = Date.now();
+    save('ade_apps', apps); save('ade_time', lastCheck); save('ade_http', httpCache); save('ade_cfg', cfgCache);
+  } catch(e){
+    const txt = e instanceof RateLimit
+      ? 'GitHub pide esperar un rato antes de volver a revisar. Te muestro lo último que vi.'
+      : 'No pude conectarme a GitHub. ¿Tenés internet? Te muestro lo último que vi.';
+    $('#note').innerHTML = '<div class="note">' + txt + '</div>';
+  }
+  loading = false; setSpin(false);
+  await refreshInstalled();
+}
+
+/* ---------- Acciones ---------- */
+async function getApk(a){
+  const {path} = await Edu.download({url: a.url, fileName: a.base + '_' + a.version + '.apk', key: a.base, size: a.size});
+  return path;
+}
+
+async function doSend(a){
+  if (busy[a.repo]) return;
+  busy[a.repo] = {what:'send', pct:0}; render();
+  try {
+    const path = await getApk(a);
+    await Edu.share({path});
+  } catch(e){ toast(msgOf(e)); }
+  delete busy[a.repo]; render();
+}
+
+async function doInstall(a){
+  if (busy[a.repo]) return;
+  busy[a.repo] = {what:'install', pct:0}; render();
+  try {
+    const path = await getApk(a);
+    const r = await Edu.install({path});
+    if (r && r.needsPermission){
+      pendingInstall = path;
+      toast('Activá "Permitir de esta fuente" y volvé con la flecha de atrás');
+    }
+  } catch(e){ toast(msgOf(e)); }
+  delete busy[a.repo]; render();
+}
+
+Edu.addListener('progress', ev => {
+  const a = apps.find(x => x.base === ev.key);
+  if (!a || !busy[a.repo]) return;
+  busy[a.repo].pct = ev.pct;
+  const el = document.getElementById('busy-' + a.repo);
+  if (el) el.textContent = ev.pct >= 100 ? 'Abriendo…' : 'Bajando ' + ev.pct + '%';
+});
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return;
+  if (pendingInstall){
+    const p = pendingInstall;
+    try {
+      const {value} = await Edu.canInstall();
+      if (value){ pendingInstall = null; await Edu.install({path: p}); return; }
+    } catch(e){}
+    pendingInstall = null;
+  }
+  if (Date.now() - lastCheck > 3 * 60 * 1000) refresh(); else refreshInstalled();
+});
+
+/* ---------- Pantalla ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pretty = s => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+const msgOf = e => (e && (e.message || e.errorMessage)) || 'Algo salió mal';
+
+function cmpVer(a, b){
+  const x = String(a).split(/[.\-]/).map(n => parseInt(n, 10) || 0), y = String(b).split(/[.\-]/).map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++){ const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; }
+  return 0;
+}
+function mb(b){ return b ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : ''; }
+function ago(t){
+  if (!t) return '';
+  const s = (Date.now() - new Date(t).getTime()) / 1000;
+  if (s < 60) return 'recién';
+  if (s < 3600) return 'hace ' + Math.floor(s / 60) + ' min';
+  if (s < 86400) return 'hace ' + Math.floor(s / 3600) + ' h';
+  const d = Math.floor(s / 86400);
+  return d === 1 ? 'ayer' : 'hace ' + d + ' días';
+}
+
+function render(){
+  const n = apps.length;
+  $('#sub').textContent = loading && !n ? 'Buscando apps…'
+    : (n === 1 ? '1 app' : n + ' apps') + (lastCheck ? ' · revisado ' + ago(lastCheck) : '');
+  if (!n){
+    $('#list').innerHTML = '<div class="msg">' + (loading ? 'Buscando apps…' : 'Todavía no hay apps con APK publicado.') + '</div>';
+    return;
+  }
+  $('#list').innerHTML = apps.map((a, i) => {
+    const inst = a.pkg ? installed[a.pkg] : null;
+    const b = busy[a.repo];
+    let have = '<b>No instalada</b>', state = 'install';
+    if (inst){
+      const c = cmpVer(inst.name, a.version);
+      have = '<b class="' + (c >= 0 ? 'ok' : 'new') + '">' + esc(inst.name) + '</b>';
+      state = c >= 0 ? 'done' : 'update';
+    }
+    const busyId = ' id="busy-' + esc(a.repo) + '"';
+    const sendLbl = b && b.what === 'send' ? (b.pct >= 100 ? 'Abriendo…' : 'Bajando ' + b.pct + '%') : '↗ Enviar';
+    let instBtn;
+    if (b && b.what === 'install') instBtn = '<button class="btn goldo" disabled' + busyId + '>' + (b.pct >= 100 ? 'Abriendo…' : 'Bajando ' + b.pct + '%') + '</button>';
+    else if (state === 'done') instBtn = '<button class="btn done" disabled>✓ Al día</button>';
+    else instBtn = '<button class="btn goldo" data-a="inst" data-i="' + i + '">' + (state === 'update' ? '↓ Actualizar' : '↓ Instalar') + '</button>';
+    const letter = esc((a.name || '?').trim().charAt(0).toUpperCase());
+    return '<div class="card">' +
+      '<div class="top"><div class="ico" data-l="' + letter + '"><img src="' + esc(a.icon) + '" alt="" onerror="this.parentNode.textContent=this.parentNode.dataset.l"></div>' +
+      '<div class="grow"><div class="name">' + esc(a.name) + (a.repo === SELF_REPO ? ' <small>(esta app)</small>' : '') + '</div>' +
+      '<div class="meta">' + [mb(a.size), 'publicada ' + ago(a.date)].filter(Boolean).join(' · ') + '</div></div></div>' +
+      '<div class="vers"><div><span class="lbl">En tu celu</span>' + have + '</div><div><span class="lbl">Última</span><b>' + esc(a.version) + '</b></div></div>' +
+      '<div class="row"><button class="btn gold" data-a="send" data-i="' + i + '"' + (b ? ' disabled' : '') + (b && b.what === 'send' ? busyId : '') + '>' + sendLbl + '</button>' + instBtn + '</div>' +
+      '</div>';
+  }).join('');
+}
+
+$('#list').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-a]');
+  if (!btn) return;
+  const a = apps[+btn.dataset.i];
+  if (!a) return;
+  if (btn.dataset.a === 'send') doSend(a); else doInstall(a);
+});
+$('#refresh').addEventListener('click', refresh);
+
+function setSpin(on){ $('#refresh').classList.toggle('spin', on); render(); }
+
+let tt;
+function toast(t){ const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('show'), 4200); }
+
+/* Deslizar hacia abajo para actualizar */
+let y0 = null, dy = 0;
+addEventListener('touchstart', e => { y0 = scrollY <= 0 ? e.touches[0].clientY : null; dy = 0; }, {passive:true});
+addEventListener('touchmove', e => {
+  if (y0 === null) return;
+  dy = Math.max(0, e.touches[0].clientY - y0);
+  const p = $('#pull'); p.style.height = Math.min(dy * .5, 48) + 'px';
+  p.textContent = dy > 90 ? 'Soltá para actualizar' : 'Deslizá para actualizar';
+}, {passive:true});
+addEventListener('touchend', () => { $('#pull').style.height = '0'; if (y0 !== null && dy > 90) refresh(); y0 = null; dy = 0; });
+
+render();
+refresh();
+</script>
+</body>
+</html>
