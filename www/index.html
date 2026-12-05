@@ -65,6 +65,10 @@ footer{color:#666;text-align:center;font-size:12px;margin-top:22px}
 <div id="toast"></div>
 
 <script>
+window.addEventListener('error', e => {
+  const n = document.getElementById('note');
+  if (n) n.innerHTML = '<div class="note">Error: ' + String(e.message).replace(/</g, '&lt;') + '</div>';
+});
 const OWNER = 'edufdc39-ship-it';
 const SELF_REPO = 'apps-de-edu';
 const API = 'https://api.github.com';
@@ -72,7 +76,15 @@ const RAW = 'https://raw.githubusercontent.com/' + OWNER + '/';
 
 /* ---------- Puente nativo (con un simulador para probar en la PC) ---------- */
 const native = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
-const Edu = native ? Capacitor.registerPlugin('Edu') : {
+const call = (m, o) => Capacitor.nativePromise('Edu', m, o || {});
+const Edu = native ? {
+  getInstalled: o => call('getInstalled', o),
+  download: o => call('download', o),
+  share: o => call('share', o),
+  canInstall: () => call('canInstall'),
+  install: o => call('install', o),
+  addListener: (n, cb) => Capacitor.addListener('Edu', n, d => { if (d) cb(d); })
+} : {
   async getInstalled(){ return {}; },
   async download(o){ for (let p=0;p<=100;p+=20){ progressCb({key:o.key,pct:p}); await sleep(120); } return {path:'/sim/'+o.fileName}; },
   async share(){ return {via:'sim'}; },
@@ -98,13 +110,17 @@ let pendingInstall = null;
 let loading = false;
 
 /* ---------- GitHub ---------- */
+async function fetchT(url, opt){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
+  try { return await fetch(url, Object.assign({}, opt, {signal: ctl.signal})); } finally { clearTimeout(t); }
+}
 class RateLimit extends Error {}
 async function gh(path){
   const url = API + path;
   const c = httpCache[url];
   const h = {'Accept':'application/vnd.github+json'};
   if (c && c.etag) h['If-None-Match'] = c.etag;
-  const r = await fetch(url, {headers:h, cache:'no-store'});
+  const r = await fetchT(url, {headers:h, cache:'no-store'});
   if (r.status === 304 && c) return c.data;
   if (r.status === 404) return null;
   if (r.status === 403 || r.status === 429) throw new RateLimit();
@@ -119,12 +135,12 @@ async function appConfig(repo, tag){
   if (c && c.tag === tag) return c;
   let id = null, name = null;
   try {
-    const r = await fetch(RAW + repo + '/HEAD/capacitor.config.json', {cache:'no-store'});
+    const r = await fetchT(RAW + repo + '/HEAD/capacitor.config.json', {cache:'no-store'});
     if (r.ok){ const j = await r.json(); id = j.appId || null; name = j.appName || null; }
   } catch(e){}
   if (!id){
     try {
-      const r = await fetch(RAW + repo + '/HEAD/android/app/build.gradle', {cache:'no-store'});
+      const r = await fetchT(RAW + repo + '/HEAD/android/app/build.gradle', {cache:'no-store'});
       if (r.ok){ const m = (await r.text()).match(/applicationId\s+["']([\w.]+)["']/); if (m) id = m[1]; }
     } catch(e){}
   }
