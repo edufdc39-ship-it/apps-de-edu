@@ -160,12 +160,14 @@ public class EduPlugin extends Plugin {
     public void share(PluginCall call) {
         String path = call.getString("path");
         boolean otherApp = call.getBoolean("chooser", false);
+        String text = call.getString("text");
         try {
             File f = new File(path);
             Uri uri = uriFor(f);
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType(APK_MIME);
             send.putExtra(Intent.EXTRA_STREAM, uri);
+            if (text != null && !text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
             send.setClipData(ClipData.newRawUri(f.getName(), uri));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
 
@@ -192,6 +194,20 @@ public class EduPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("No se pudo enviar: " + e.getMessage());
         }
+    }
+
+    /** Abre una app instalada. */
+    @PluginMethod
+    public void open(PluginCall call) {
+        String pkg = call.getString("package");
+        Intent i = pkg == null ? null : getContext().getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) {
+            call.reject("No encontré esa app en el celular");
+            return;
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getActivity().startActivity(i);
+        call.resolve();
     }
 
     /** ¿Android ya le dio permiso a esta app para instalar APKs? */

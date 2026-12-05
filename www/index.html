@@ -43,6 +43,7 @@ h1{font-family:"Space Grotesk",sans-serif;font-size:28px;margin:0;letter-spacing
 .btn.goldo{border-color:var(--gold);color:var(--gold);background:var(--goldi)}
 .btn:disabled{opacity:.55}
 .btn.done{background:transparent;color:var(--mut)}
+.btn.more{flex:0 0 48px;padding:0;font-size:22px;letter-spacing:1px}
 .msg{color:var(--mut);text-align:center;padding:40px 16px;font-size:15px}
 .note{background:var(--goldi);border:1px solid #5a4500;color:#f0d68a;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);background:#f2f2f2;color:#141414;border-radius:12px;padding:12px 14px;font-size:15px;font-weight:600;transform:translateY(24px);opacity:0;visibility:hidden;transition:.2s;z-index:9}
@@ -83,6 +84,7 @@ const Edu = native ? {
   share: o => call('share', o),
   canInstall: () => call('canInstall'),
   install: o => call('install', o),
+  open: o => call('open', o),
   addListener: (n, cb) => Capacitor.addListener('Edu', n, d => { if (d) cb(d); })
 } : {
   async getInstalled(){ return {}; },
@@ -90,6 +92,7 @@ const Edu = native ? {
   async share(){ return {via:'sim'}; },
   async canInstall(){ return {value:true}; },
   async install(){ return {started:true}; },
+  async open(){ return {}; },
   addListener(n,cb){ progressCb = cb; }
 };
 let progressCb = () => {};
@@ -205,12 +208,18 @@ async function getApk(a){
   return path;
 }
 
-async function doSend(a){
+function shareText(a){
+  return 'Ahí te va ' + a.name + ' 📲\n' +
+    'Tocá el archivo y dale a Instalar (o Actualizar si ya la tenés).\n' +
+    'Ojo: no la desinstales antes, así no perdés tus datos 😉';
+}
+
+async function doSend(a, chooser){
   if (busy[a.repo]) return;
   busy[a.repo] = {what:'send', pct:0}; render();
   try {
     const path = await getApk(a);
-    await Edu.share({path});
+    await Edu.share({path, text: shareText(a), chooser: !!chooser});
   } catch(e){ toast(msgOf(e)); }
   delete busy[a.repo]; render();
 }
@@ -293,6 +302,7 @@ function render(){
     const sendLbl = b && b.what === 'send' ? (b.pct >= 100 ? 'Abriendo…' : 'Bajando ' + b.pct + '%') : '↗ Enviar';
     let instBtn;
     if (b && b.what === 'install') instBtn = '<button class="btn goldo" disabled' + busyId + '>' + (b.pct >= 100 ? 'Abriendo…' : 'Bajando ' + b.pct + '%') + '</button>';
+    else if (state === 'done' && a.repo !== SELF_REPO) instBtn = '<button class="btn goldo" data-a="open" data-i="' + i + '">Abrir</button>';
     else if (state === 'done') instBtn = '<button class="btn done" disabled>✓ Al día</button>';
     else instBtn = '<button class="btn goldo" data-a="inst" data-i="' + i + '">' + (state === 'update' ? '↓ Actualizar' : '↓ Instalar') + '</button>';
     const letter = esc((a.name || '?').trim().charAt(0).toUpperCase());
@@ -301,7 +311,8 @@ function render(){
       '<div class="grow"><div class="name">' + esc(a.name) + (a.repo === SELF_REPO ? ' <small>(esta app)</small>' : '') + '</div>' +
       '<div class="meta">' + [mb(a.size), 'publicada ' + ago(a.date)].filter(Boolean).join(' · ') + '</div></div></div>' +
       '<div class="vers"><div><span class="lbl">En tu celu</span>' + have + '</div><div><span class="lbl">Última</span><b>' + esc(a.version) + '</b></div></div>' +
-      '<div class="row"><button class="btn gold" data-a="send" data-i="' + i + '"' + (b ? ' disabled' : '') + (b && b.what === 'send' ? busyId : '') + '>' + sendLbl + '</button>' + instBtn + '</div>' +
+      '<div class="row"><button class="btn gold" data-a="send" data-i="' + i + '"' + (b ? ' disabled' : '') + (b && b.what === 'send' ? busyId : '') + '>' + sendLbl + '</button>' +
+      '<button class="btn more" data-a="other" data-i="' + i + '" aria-label="Enviar por otra app"' + (b ? ' disabled' : '') + '>⋯</button>' + instBtn + '</div>' +
       '</div>';
   }).join('');
 }
@@ -311,7 +322,11 @@ $('#list').addEventListener('click', e => {
   if (!btn) return;
   const a = apps[+btn.dataset.i];
   if (!a) return;
-  if (btn.dataset.a === 'send') doSend(a); else doInstall(a);
+  const act = btn.dataset.a;
+  if (act === 'send') doSend(a, false);
+  else if (act === 'other') doSend(a, true);
+  else if (act === 'open') Edu.open({package: a.pkg}).catch(err => toast(msgOf(err)));
+  else doInstall(a);
 });
 $('#refresh').addEventListener('click', refresh);
 
