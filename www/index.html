@@ -43,6 +43,9 @@ h1{font-family:"Space Grotesk",sans-serif;font-size:28px;margin:0;letter-spacing
 .btn.goldo{border-color:var(--gold);color:var(--gold);background:var(--goldi)}
 .btn:disabled{opacity:.55}
 .btn.done{background:transparent;color:var(--mut)}
+.btn.upd{background:#3ecf6e;border-color:#3ecf6e;color:#06240f}
+.btn.ins{background:#4f8cff;border-color:#4f8cff;color:#fff}
+.btn.opn{background:transparent;border-color:#555;color:var(--ink)}
 .btn.more{flex:0 0 48px;padding:0;font-size:22px;letter-spacing:1px}
 .msg{color:var(--mut);text-align:center;padding:40px 16px;font-size:15px}
 .note{background:var(--goldi);border:1px solid #5a4500;color:#f0d68a;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
@@ -362,10 +365,11 @@ function render(){
     const busyId = ' id="busy-' + esc(a.repo) + '"';
     const sendLbl = b && b.what === 'send' ? (b.pct >= 100 ? 'Abriendo…' : 'Bajando ' + b.pct + '%') : '↗ Enviar';
     let instBtn;
-    if (b && b.what === 'install') instBtn = '<button class="btn goldo" disabled' + busyId + '>' + (b.pct >= 100 ? 'Abriendo…' : 'Bajando ' + b.pct + '%') + '</button>';
-    else if (state === 'done' && a.repo !== SELF_REPO) instBtn = '<button class="btn goldo" data-a="open" data-i="' + i + '">Abrir</button>';
+    const stCls = state === 'update' ? 'upd' : 'ins';
+    if (b && b.what === 'install') instBtn = '<button class="btn ' + stCls + '" disabled' + busyId + '>' + (b.pct >= 100 ? 'Abriendo…' : 'Bajando ' + b.pct + '%') + '</button>';
+    else if (state === 'done' && a.repo !== SELF_REPO) instBtn = '<button class="btn opn" data-a="open" data-i="' + i + '">Abrir</button>';
     else if (state === 'done') instBtn = '<button class="btn done" disabled>✓ Al día</button>';
-    else instBtn = '<button class="btn goldo" data-a="inst" data-i="' + i + '">' + (state === 'update' ? '↓ Actualizar' : '↓ Instalar') + '</button>';
+    else instBtn = '<button class="btn ' + stCls + '" data-a="inst" data-i="' + i + '">' + (state === 'update' ? '↓ Actualizar' : '↓ Instalar') + '</button>';
     const letter = esc((a.name || '?').trim().charAt(0).toUpperCase());
     return '<div class="card">' +
       '<div class="top"><div class="ico" data-l="' + letter + '"><img src="' + esc(a.icon) + '" alt="" onerror="this.parentNode.textContent=this.parentNode.dataset.l"></div>' +
